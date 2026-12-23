@@ -30,6 +30,7 @@ class WildEdge internal constructor(
     private val consumer: Consumer?,
     private val hardwareSampler: HardwareSampler?,
     private val debug: Boolean,
+    internal val configStore: SdkConfig = SdkConfig(),
     private var memoryCallbackUnregister: (() -> Unit)? = null,
     private val attachmentQueue: AttachmentQueue? = null,
     private val attachmentConsumer: AttachmentConsumer? = null,
@@ -150,6 +151,7 @@ class WildEdge internal constructor(
     override fun close(timeoutMs: Long) {
         if (closed) return
         closed = true
+        configStore.close()
         memoryCallbackUnregister?.invoke()
         hardwareSampler?.stop()
         attachmentConsumer?.stop()
@@ -322,7 +324,8 @@ class WildEdge internal constructor(
                 return NoopWildEdgeClient()
             }
 
-            val (secret, host) = parseDsn(dsn)
+            val uri = URI(dsn)
+            val (secret, host) = parseDsn(uri)
             val resolvedDevice = device ?: DeviceInfo.detect(context, secret, appVersion)
 
             val filesDir = context.filesDir
@@ -372,6 +375,7 @@ class WildEdge internal constructor(
                 consumer = consumer,
                 hardwareSampler = sampler,
                 debug = debug,
+                configStore = SdkConfig(configEndpoint(uri), debug),
                 attachmentQueue = attachmentQueue,
                 attachmentConsumer = attachmentConsumer,
                 maxAttachmentsPerInference = maxAttachmentsPerInference,
@@ -408,8 +412,7 @@ class WildEdge internal constructor(
             return wildEdge
         }
 
-        private fun parseDsn(dsn: String): Pair<String, String> {
-            val uri = URI(dsn)
+        private fun parseDsn(uri: URI): Pair<String, String> {
             val secret = uri.userInfo
                 ?: error("DSN must include project secret: https://<secret>@ingest.wildedge.dev/<key>")
             val host = "${uri.scheme}://${uri.host}${if (uri.port > 0) ":${uri.port}" else ""}"

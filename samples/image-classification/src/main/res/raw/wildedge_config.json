@@ -1,0 +1,12 @@
+{
+  "type": "object",
+  "properties": {
+    "inference_count": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 10,
+      "default": 10
+    }
+  },
+  "required": ["inference_count"]
+}

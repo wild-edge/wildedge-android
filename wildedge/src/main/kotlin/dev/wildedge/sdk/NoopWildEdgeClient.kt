@@ -3,6 +3,8 @@ package dev.wildedge.sdk
 import java.util.UUID
 
 internal class NoopWildEdgeClient : WildEdgeClient, SpanOwner {
+    val configStore = SdkConfig()
+
     override fun registerModel(modelId: String, info: ModelInfo): ModelHandle =
         ModelHandle(modelId, info, {}, { null })
 

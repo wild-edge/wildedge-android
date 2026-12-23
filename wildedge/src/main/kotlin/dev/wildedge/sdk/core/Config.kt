@@ -30,6 +30,8 @@ internal object Config {
     const val DEFAULT_ATTACHMENT_FLUSH_INTERVAL_MS = 5_000L
     const val ATTACHMENT_HTTP_TIMEOUT_MS = 10_000
 
+    const val SDK_CONFIG_TIMEOUT_MS = 5_000
+    const val SDK_CONFIG_MAX_BYTES = 1_048_576
     const val HTTP_TIMEOUT_MS = 15_000
     const val ERROR_MSG_MAX_LEN = 200
 

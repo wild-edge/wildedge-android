@@ -29,6 +29,9 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
+        val schema = resources.openRawResource(R.raw.wildedge_config).bufferedReader().use { it.readText() }
+        if (!wildEdge.setConfigSchema(schema)) log("Invalid bundled SDK config schema.")
+
         binding.tvStatus.text = if (getString(R.string.wildedge_dsn).isEmpty())
             "noop mode: add wildedge.dsn=... to local.properties to enable reporting"
         else
@@ -74,6 +77,12 @@ class MainActivity : AppCompatActivity() {
             log("Model already cached.")
         }
 
+        // Fetch once per button press. The SDK returns the bundled count when offline.
+        val (settings, valid) = wildEdge.getConfigWithStatus()
+        val count = (settings["inference_count"] as? Number)?.toInt() ?: 10
+        val source = if (valid) "published" else "bundled"
+        log("Using $source settings for $count inferences.")
+
         log("Loading interpreter...")
         val (decorator, inputShape, outputShape) = withContext(Dispatchers.IO) {
             val interpreter = Interpreter(modelFile, Interpreter.Options().apply { numThreads = 2 })
@@ -114,7 +123,7 @@ class MainActivity : AppCompatActivity() {
             "pink" to Triple(230, 100, 160),
             "white" to Triple(240, 240, 240),
             "black" to Triple(15, 15, 15),
-        )
+        ).take(count)
 
         log("Running ${testImages.size} inferences...")
         val lines = withContext(Dispatchers.Default) {
