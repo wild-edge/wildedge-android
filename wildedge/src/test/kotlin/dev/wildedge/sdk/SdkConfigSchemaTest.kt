@@ -1,5 +1,6 @@
 package dev.wildedge.sdk
 
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -21,7 +22,7 @@ class SdkConfigSchemaTest {
         }
     """.trimIndent()
 
-    @Test fun invalidRulesOrDefaultsLeavePreviousSettingsIntact() {
+    @Test fun invalidRulesOrDefaultsLeavePreviousSettingsIntact() = runBlocking {
         val store = WildEdgeClient.noop()
         assertTrue(store.setConfigSchema(schema))
         val original = store.currentConfig
@@ -38,14 +39,14 @@ class SdkConfigSchemaTest {
         )) {
             assertFalse(invalid, store.setConfigSchema(invalid))
             assertSame(original, store.currentConfig)
-            assertEquals(original, store.getConfig(defaultsOnly = true).get())
+            assertEquals(original, store.getConfig(defaultsOnly = true))
         }
     }
 
     @Test fun validatesUnicodeCodePointsExactNumericBoundsNullAndRequiredProperties() {
         val rules = requireNotNull(SdkConfigSchema.parse(schema))
         val valid = """{"config":{"label":"🇵🇱","rate":0.3,"empty":null,"params":{"id":null}}}"""
-        assertNull(rules.settings(valid.toByteArray()).error)
+        assertNotNull(rules.settings(valid.toByteArray()))
         assertTrue(rules.defaults.containsKey("empty"))
         assertNull(rules.defaults["empty"])
         val invalid = listOf(
@@ -59,29 +60,26 @@ class SdkConfigSchemaTest {
         )
         for (change in invalid) {
             val result = rules.settings("""{"config":$change}""".toByteArray())
-            assertEquals(change, SdkConfigError.VALIDATION, result.error)
-            assertEquals(rules.defaults, result.values)
+            assertNull(change, result)
         }
     }
 
     @Test fun explicitNullOverridesNestedDefaultAndPublishedTreesCannotMutateDefaults() {
         val rules = requireNotNull(SdkConfigSchema.parse(schema))
         val result = rules.settings("""{"config":{"group":{"nested":{"n":null}}}}""".toByteArray())
-        assertNull(result.error)
-        val nested = (result.values["group"] as Map<*, *>)["nested"] as Map<*, *>
+        val nested = (requireNotNull(result)["group"] as Map<*, *>)["nested"] as Map<*, *>
         assertTrue(nested.containsKey("n"))
         assertNull(nested["n"])
         assertThrows(UnsupportedOperationException::class.java) { (nested["ids"] as MutableList<*>).clear() }
         assertThrows(UnsupportedOperationException::class.java) { (nested as MutableMap<*, *>).clear() }
         val fresh = rules.settings("""{"config":{}}""".toByteArray())
-        assertEquals(mapOf("nested" to mapOf("n" to 3, "ids" to listOf(1, 2))), fresh.values["group"])
+        assertEquals(mapOf("nested" to mapOf("n" to 3, "ids" to listOf(1, 2))), requireNotNull(fresh)["group"])
     }
 
     @Test fun explicitEmptySchemaAcceptsArbitraryObjectsOnly() {
         val rules = requireNotNull(SdkConfigSchema.parse("{}"))
         val result = rules.settings("""{"config":{"list":[null,false,1]}}""".toByteArray())
-        assertNull(result.error)
-        assertEquals(listOf(null, false, 1), result.values["list"])
-        assertEquals(SdkConfigError.INVALID_RESPONSE, rules.settings("""{"config":null}""".toByteArray()).error)
+        assertEquals(listOf(null, false, 1), requireNotNull(result)["list"])
+        assertNull(rules.settings("""{"config":null}""".toByteArray()))
     }
 }

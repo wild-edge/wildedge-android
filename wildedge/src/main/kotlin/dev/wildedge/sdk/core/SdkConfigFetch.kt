@@ -7,8 +7,6 @@ import java.net.URI
 import java.net.URL
 import java.util.concurrent.TimeUnit
 
-private const val TIMEOUT_MS = 5_000
-private const val MAX_BYTES = 1_048_576
 private val projectUuid = Regex("[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
 
 // Rebuild the public URL so the ingestion secret, query and fragment never reach the request.
@@ -21,30 +19,28 @@ internal fun configEndpoint(dsn: URI): URL? {
 }
 
 @Suppress("TooGenericExceptionCaught")
-internal fun fetchConfig(url: URL, rules: SdkConfigSchema): ConfigFetch {
-    fun failure(error: SdkConfigError) = ConfigFetch(rules.defaults, error = error)
-
+internal fun fetchConfig(url: URL, rules: SdkConfigSchema): ConfigObject? {
     return try {
         val connection = url.openConnection() as HttpURLConnection
         try {
-            connection.connectTimeout = TIMEOUT_MS
-            connection.readTimeout = TIMEOUT_MS
+            connection.connectTimeout = Config.SDK_CONFIG_TIMEOUT_MS
+            connection.readTimeout = Config.SDK_CONFIG_TIMEOUT_MS
             connection.useCaches = false
             connection.instanceFollowRedirects = false
             connection.setRequestProperty("User-Agent", Config.SDK_VERSION)
             if (connection.responseCode !in HttpURLConnection.HTTP_OK until HttpURLConnection.HTTP_MULT_CHOICE) {
-                return failure(SdkConfigError.HTTP_STATUS)
+                return null
             }
-            if (connection.contentLength > MAX_BYTES) return failure(SdkConfigError.RESPONSE_TOO_LARGE)
+            if (connection.contentLength > Config.SDK_CONFIG_MAX_BYTES) return null
             val bytes = connection.inputStream.use { it.readConfig() }
-                ?: return failure(SdkConfigError.RESPONSE_TOO_LARGE)
+                ?: return null
             rules.settings(bytes)
         } finally {
             connection.disconnect()
         }
     } catch (_: Exception) {
         // Network and platform failures must never escape into the host app.
-        failure(SdkConfigError.NETWORK)
+        null
     }
 }
 
@@ -56,8 +52,8 @@ private fun InputStream.readConfig(): ByteArray? {
     while (true) {
         val count = read(buffer)
         if (count < 0) return output.toByteArray()
-        if (count > MAX_BYTES - output.size()) return null
-        if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start) >= TIMEOUT_MS) {
+        if (count > Config.SDK_CONFIG_MAX_BYTES - output.size()) return null
+        if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start) >= Config.SDK_CONFIG_TIMEOUT_MS) {
             throw java.net.SocketTimeoutException()
         }
         output.write(buffer, 0, count)

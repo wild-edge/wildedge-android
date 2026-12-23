@@ -1,5 +1,9 @@
 package dev.wildedge.sdk
 
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -55,11 +59,9 @@ class SdkConfigTest {
         server.shutdown()
     }
 
-    private fun refresh() = client.getConfigWithStatus().get(10, TimeUnit.SECONDS)
-
-    private fun respond(body: String): Pair<ConfigObject, Boolean> {
+    private suspend fun respond(body: String): Pair<ConfigObject, Boolean> {
         server.enqueue(MockResponse().setBody(body))
-        return refresh()
+        return client.getConfigWithStatus()
     }
 
     private fun assertFallback(result: Pair<ConfigObject, Boolean>) {
@@ -67,23 +69,23 @@ class SdkConfigTest {
         assertEquals(bundled, client.currentConfig)
     }
 
-    @Test fun valuesOnlyFetchesOnceAndReturnsDefaultsOnFailure() {
+    @Test fun valuesOnlyFetchesOnceAndReturnsDefaultsOnFailure() = runBlocking {
         assertTrue(client.setConfigSchema(schema))
-        assertEquals(bundled, client.getConfig(defaultsOnly = true).get())
+        assertEquals(bundled, client.getConfig(defaultsOnly = true))
         assertEquals(0, server.requestCount)
         server.enqueue(MockResponse().setBody("""{"config":{"count":6}}"""))
-        val values = client.getConfig().get(10, TimeUnit.SECONDS)
+        val values = client.getConfig()
         assertEquals(6, values["count"])
         assertEquals(1, server.requestCount)
         assertFalse(client.setConfigSchema("bad"))
         assertEquals(values, client.currentConfig)
         server.enqueue(MockResponse().setBody("""{"config":{"count":99}}"""))
-        assertEquals(bundled, client.getConfig().get(10, TimeUnit.SECONDS))
+        assertEquals(bundled, client.getConfig())
         assertEquals(2, server.requestCount)
         assertEquals(bundled, client.currentConfig)
     }
 
-    @Test fun statusComesFromTheSameRequestAndDefaultsOnlyDoesNotReplaceCurrentSettings() {
+    @Test fun statusComesFromTheSameRequestAndDefaultsOnlyDoesNotReplaceCurrentSettings() = runBlocking {
         assertTrue(WildEdge.getInstance().setConfigSchema(schema))
         assertEquals(bundled, client.currentConfig)
         assertEquals(0, server.requestCount)
@@ -92,7 +94,7 @@ class SdkConfigTest {
         assertTrue(valid)
         assertEquals(7, values["count"])
         assertEquals(mapOf("enabled" to false, "steps" to listOf("a")), values["options"])
-        assertEquals(bundled to false, client.getConfigWithStatus(defaultsOnly = true).get())
+        assertEquals(bundled to false, client.getConfigWithStatus(defaultsOnly = true))
         assertEquals(values, client.currentConfig)
         val request = server.takeRequest(1, TimeUnit.SECONDS)!!
         assertEquals("GET", request.method)
@@ -109,21 +111,21 @@ class SdkConfigTest {
         assertEquals(bundled, client.currentConfig)
     }
 
-    @Test fun offlineFirstLaunchReadsBundledDefaults() {
+    @Test fun offlineFirstLaunchReadsBundledDefaults() = runBlocking {
         server.shutdown()
         assertTrue(client.setConfigSchema(schema))
-        assertFallback(refresh())
+        assertFallback(client.getConfigWithStatus())
     }
 
-    @Test fun unavailableServerResetsPreviousRemoteValuesAndNextCallRetries() {
+    @Test fun unavailableServerResetsPreviousRemoteValuesAndNextCallRetries() = runBlocking {
         assertTrue(client.setConfigSchema(schema))
         assertTrue(respond("""{"config":{"count":8}}""").second)
         server.enqueue(MockResponse().setResponseCode(503).setBody("""{"config":{"count":5}}"""))
-        assertFallback(refresh())
+        assertFallback(client.getConfigWithStatus())
         assertEquals(4, respond("""{"config":{"count":4}}""").first["count"])
     }
 
-    @Test fun incompatibleSettingsDiscardEveryOverrideIncludingEarlierSuccess() {
+    @Test fun incompatibleSettingsDiscardEveryOverrideIncludingEarlierSuccess() = runBlocking {
         assertTrue(client.setConfigSchema(schema))
         val incompatible = listOf(
             """{"count":true}""", """{"count":null}""", """{"count":"3"}""", """{"count":1.5}""",
@@ -137,7 +139,7 @@ class SdkConfigTest {
         }
     }
 
-    @Test fun malformedOrDeepJsonNeverPublishes() {
+    @Test fun malformedOrDeepJsonNeverPublishes() = runBlocking {
         assertTrue(client.setConfigSchema(schema))
         for (body in listOf(
             "oops", "[]", "{}", """{"config":[]}""", """{"config":{"count":4}""",
@@ -148,49 +150,49 @@ class SdkConfigTest {
         }
     }
 
-    @Test fun oversizedResponsesFailWithOrWithoutDeclaredLength() {
+    @Test fun oversizedResponsesFailWithOrWithoutDeclaredLength() = runBlocking {
         assertTrue(client.setConfigSchema(schema))
         val body = " ".repeat(1_048_576) + """{"config":{"count":7}}"""
         assertFallback(respond(body))
         server.enqueue(MockResponse().setChunkedBody(body, 8192))
-        assertFallback(refresh())
+        assertFallback(client.getConfigWithStatus())
     }
 
-    @Test fun disabledClosedAndUnconfiguredClientsDoNotFetch() {
+    @Test fun disabledClosedAndUnconfiguredClientsDoNotFetch() = runBlocking {
         assertFalse(client.setConfigSchema("bad"))
-        assertEquals(emptyMap<String, Any?>() to false, refresh())
+        assertEquals(emptyMap<String, Any?>() to false, client.getConfigWithStatus())
         assertTrue(client.setConfigSchema(schema))
         client.close()
-        assertFallback(refresh())
+        assertFallback(client.getConfigWithStatus())
         val offline = WildEdgeClient.noop()
         assertTrue(offline.setConfigSchema(schema))
-        assertEquals(bundled to false, offline.getConfigWithStatus().get())
+        assertEquals(bundled to false, offline.getConfigWithStatus())
         assertTrue(WildEdgeClient.noop().currentConfig.isEmpty())
         assertNull(configEndpoint(URI("https://secret@host/legacy")))
         assertNull(configEndpoint(URI("ftp://secret@host/$key")))
         assertEquals(0, server.requestCount)
     }
 
-    @Test fun replacingSchemaSupersedesInFlightResponse() {
+    @Test fun replacingSchemaSupersedesInFlightResponse() = runBlocking {
         withPendingRefresh {
             assertTrue(client.setConfigSchema(schema.replace("\"default\":2", "\"default\":6")))
         }
         assertEquals(6, client.currentConfig["count"])
     }
 
-    @Test fun newerRefreshWinsEvenIfFirstRequestFinishesLast() {
+    @Test fun newerRefreshWinsEvenIfFirstRequestFinishesLast() = runBlocking {
         withPendingRefresh {
-            assertEquals(5, refresh().first["count"])
+            assertEquals(5, client.getConfigWithStatus().first["count"])
         }
         assertEquals(5, client.currentConfig["count"])
     }
 
-    @Test fun closeInvalidatesPendingRequest() {
+    @Test fun closeInvalidatesPendingRequest() = runBlocking {
         withPendingRefresh { client.close() }
         assertEquals(bundled, client.currentConfig)
     }
 
-    private fun withPendingRefresh(action: () -> Unit) {
+    private suspend fun withPendingRefresh(action: suspend () -> Unit) = coroutineScope {
         assertTrue(client.setConfigSchema(schema))
         val started = CountDownLatch(1)
         val release = CountDownLatch(1)
@@ -202,13 +204,13 @@ class SdkConfigTest {
                 return MockResponse().setBody("""{"config":{"count":8}}""")
             }
         }
-        val pending = client.getConfigWithStatus()
+        val pending = async(start = CoroutineStart.UNDISPATCHED) { client.getConfigWithStatus() }
         try {
             assertTrue(started.await(5, TimeUnit.SECONDS))
             action()
         } finally {
             release.countDown()
         }
-        assertEquals(client.getConfig(defaultsOnly = true).get() to false, pending.get(5, TimeUnit.SECONDS))
+        assertEquals(client.getConfig(defaultsOnly = true) to false, pending.await())
     }
 }

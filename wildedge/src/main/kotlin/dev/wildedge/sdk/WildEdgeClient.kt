@@ -1,42 +1,27 @@
 package dev.wildedge.sdk
 
-import java.lang.ref.WeakReference
-import java.util.concurrent.CompletableFuture
-
-// Custom implementations also get offline defaults, scoped by client identity.
-private val offlineConfigs = mutableListOf<Pair<WeakReference<WildEdgeClient>, SdkConfig>>()
-
-private val WildEdgeClient.settings: SdkConfig
+private val WildEdgeClient.settings: SdkConfig?
     get() = when (this) {
         is WildEdge -> configStore
         is NoopWildEdgeClient -> configStore
-        else -> synchronized(offlineConfigs) {
-            offlineConfigs.removeAll { it.first.get() == null }
-            offlineConfigs.firstOrNull { it.first.get() === this }?.second
-                ?: SdkConfig().also { offlineConfigs.add(WeakReference(this) to it) }
-        }
+        else -> null
     }
 
 /** Entry point for recording on-device ML inference metrics. */
 interface WildEdgeClient {
-    /** Installs a bundled JSON schema and its defaults. Invalid input returns false and keeps prior settings. */
-    fun setConfigSchema(json: String): Boolean = settings.setSchema(json)
+    /** Installs bundled defaults. Returns false if the schema is invalid or the client does not support configs. */
+    fun setConfigSchema(json: String): Boolean = settings?.setSchema(json) ?: false
 
     /** Reads the latest settings without fetching. Initially empty until a schema is installed. */
-    val currentConfig: Map<String, Any?> get() = settings.current
+    val currentConfig: Map<String, Any?> get() = settings?.current.orEmpty()
 
-    /** Fetches once asynchronously, falling back to bundled defaults. Pass [defaultsOnly] to skip the request. */
-    fun getConfig(defaultsOnly: Boolean = false): CompletableFuture<Map<String, Any?>> =
-        getConfigWithStatus(defaultsOnly).thenApply { it.first }
+    /** Fetches once, falling back to bundled defaults. Pass [defaultsOnly] to skip the request. */
+    suspend fun getConfig(defaultsOnly: Boolean = false): Map<String, Any?> =
+        getConfigWithStatus(defaultsOnly).first
 
-    /**
-     * Returns the settings and whether this call received a valid remote configuration.
-     * A failed or skipped request returns the complete bundled defaults and false.
-     * A [defaultsOnly] read leaves [currentConfig] unchanged.
-     */
-    fun getConfigWithStatus(
-        defaultsOnly: Boolean = false,
-    ): CompletableFuture<Pair<Map<String, Any?>, Boolean>> = settings.read(defaultsOnly)
+    /** Returns the settings and whether this call received a valid remote configuration. */
+    suspend fun getConfigWithStatus(defaultsOnly: Boolean = false): Pair<Map<String, Any?>, Boolean> =
+        settings?.read(defaultsOnly) ?: (currentConfig to false)
 
     /** Registers a model and returns a [ModelHandle] for tracking its lifecycle. */
     fun registerModel(modelId: String, info: ModelInfo): ModelHandle

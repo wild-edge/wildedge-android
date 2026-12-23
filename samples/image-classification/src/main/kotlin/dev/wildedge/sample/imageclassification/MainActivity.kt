@@ -12,7 +12,6 @@ import dev.wildedge.sdk.OutputModality
 import dev.wildedge.sdk.WildEdge
 import dev.wildedge.sdk.integrations.decorate
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.future.await
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.tensorflow.lite.Interpreter
@@ -79,7 +78,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         // Fetch once per button press. The SDK returns the bundled count when offline.
-        val (settings, valid) = wildEdge.getConfigWithStatus().await()
+        val (settings, valid) = wildEdge.getConfigWithStatus()
         val count = (settings["inference_count"] as? Number)?.toInt() ?: 10
         val source = if (valid) "published" else "bundled"
         log("Using $source settings for $count inferences.")
@@ -165,7 +164,6 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        // The shared client must remain available when Android recreates this activity.
-        wildEdge.flush()
+        wildEdge.close()
     }
 }

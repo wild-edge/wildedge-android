@@ -120,11 +120,13 @@ if (!installed) Log.w("Demo", "Invalid bundled config schema")
 val initialCount = (client.currentConfig["inference_count"] as? Number)?.toInt()
 ```
 
-Choose one method per refresh. Both return a `CompletableFuture` and fetch once on a
-background thread. Use `getConfig()` when you only need the values.
+Choose one method per refresh. Both are Kotlin suspend functions. Your app decides
+when to call them, and the SDK runs the HTTP request on `Dispatchers.IO` using the
+app's existing Kotlin coroutines dependency. Use `getConfig()` for values alone.
 
 ```kotlin
-client.getConfig().thenAccept { values ->
+lifecycleScope.launch {
+    val values = client.getConfig()
     val count = (values["inference_count"] as? Number)?.toInt()
     Log.d("Demo", "Inference count = $count")
 }
@@ -135,17 +137,17 @@ returned valid remote settings. The boolean is true even if the remote values eq
 the defaults. A skipped or failed request returns the defaults and false.
 
 ```kotlin
-client.getConfigWithStatus().thenAccept { (values, isRemoteConfigValid) ->
+lifecycleScope.launch {
+    val (values, isRemoteConfigValid) = client.getConfigWithStatus()
     if (!isRemoteConfigValid) Log.d("Demo", "Using bundled defaults")
     val count = (values["inference_count"] as? Number)?.toInt()
     Log.d("Demo", "Inference count = $count")
 }
 ```
 
-Dispatch UI changes to the main thread.
 The [image-classification sample](samples/image-classification) loads a
 [schema from res/raw](samples/image-classification/src/main/res/raw/wildedge_config.json)
-and uses `client.getConfigWithStatus().await()` before each batch.
+and calls `client.getConfigWithStatus()` before each batch.
 
 - Read `client.currentConfig` synchronously without a request. Pass `defaultsOnly = true`
   to either method to read the bundled defaults without fetching or changing `currentConfig`.

@@ -10,16 +10,11 @@ private typealias Rule = (Any?) -> Boolean
 
 /** The portable JSON Schema subset exported by the WildEdge dashboard. */
 internal class SdkConfigSchema private constructor(val defaults: ConfigObject, private val accepts: Rule) {
-    fun settings(bytes: ByteArray): ConfigFetch {
+    fun settings(bytes: ByteArray): ConfigObject? {
         val reader = InputStreamReader(bytes.inputStream(), Charsets.UTF_8.newDecoder())
         val remote = readConfigObject(reader)?.get("config").asConfigObject()
-            ?: return ConfigFetch(defaults, error = SdkConfigError.INVALID_RESPONSE)
-        val merged = merge(defaults, remote)
-        return if (accepts(merged)) {
-            ConfigFetch(merged)
-        } else {
-            ConfigFetch(defaults, error = SdkConfigError.VALIDATION)
-        }
+            ?: return null
+        return merge(defaults, remote).takeIf(accepts)
     }
 
     // Only objects merge. Explicit nulls and arrays replace the entire value.

@@ -1,17 +1,14 @@
 package dev.wildedge.sdk
 
 import android.util.Log
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.net.URL
-import java.util.concurrent.CompletableFuture
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
-internal enum class SdkConfigError {
-    NETWORK, HTTP_STATUS, RESPONSE_TOO_LARGE, INVALID_RESPONSE, VALIDATION
-}
-
-internal class ConfigFetch(val values: ConfigObject, val error: SdkConfigError? = null)
-
-/** Per-client settings. A request can only publish while its generation is current. */
 internal class SdkConfig(private var endpoint: URL? = null, private val debug: Boolean = false) {
+    private val lock = ReentrantLock()
     private var schema: SdkConfigSchema? = null
     private var generation = 0L
 
@@ -27,7 +24,7 @@ internal class SdkConfig(private var endpoint: URL? = null, private val debug: B
             if (debug) Log.w("wildedge", "Invalid bundled SDK config schema or defaults. Keeping existing settings.")
             return false
         }
-        synchronized(this) {
+        lock.withLock {
             generation++
             schema = next
             current = next.defaults
@@ -35,32 +32,25 @@ internal class SdkConfig(private var endpoint: URL? = null, private val debug: B
         return true
     }
 
-    @Synchronized
-    fun read(defaultsOnly: Boolean): CompletableFuture<Pair<ConfigObject, Boolean>> {
-        val url = endpoint
-        val rules = schema
-        if (defaultsOnly || url == null || rules == null) {
-            return CompletableFuture.completedFuture(defaults to false)
+    suspend fun read(defaultsOnly: Boolean): Pair<ConfigObject, Boolean> {
+        val (url, rules, id) = lock.withLock {
+            val url = endpoint
+            val rules = schema
+            if (defaultsOnly || url == null || rules == null) return defaults to false
+            Triple(url, rules, ++generation)
         }
-        val id = ++generation
-        return CompletableFuture.supplyAsync {
-            val result = fetchConfig(url, rules)
-            synchronized(this) {
-                if (id != generation) {
-                    defaults to false
-                } else {
-                    current = result.values
-                    if (debug && result.error != null) {
-                        Log.w("wildedge", "SDK config refresh failed (${result.error}). Using bundled defaults.")
-                    }
-                    result.values to (result.error == null)
-                }
-            }
+
+        val remote = withContext(Dispatchers.IO) { fetchConfig(url, rules) }
+        return lock.withLock {
+            // A newer read, schema change or close takes precedence over this response.
+            if (id != generation) return defaults to false
+            if (debug && remote == null) Log.w("wildedge", "SDK config refresh failed. Using bundled defaults.")
+            current = remote ?: defaults
+            current to (remote != null)
         }
     }
 
-    @Synchronized
-    fun close() {
+    fun close() = lock.withLock {
         generation++
         endpoint = null
         current = defaults
