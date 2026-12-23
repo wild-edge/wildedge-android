@@ -12,6 +12,7 @@ import dev.wildedge.sdk.OutputModality
 import dev.wildedge.sdk.WildEdge
 import dev.wildedge.sdk.integrations.decorate
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.future.await
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.tensorflow.lite.Interpreter
@@ -28,6 +29,9 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+
+        val schema = resources.openRawResource(R.raw.wildedge_config).bufferedReader().use { it.readText() }
+        if (!wildEdge.setConfigSchema(schema)) log("Invalid bundled SDK config schema.")
 
         binding.tvStatus.text = if (getString(R.string.wildedge_dsn).isEmpty())
             "noop mode: add wildedge.dsn=... to local.properties to enable reporting"
@@ -74,6 +78,12 @@ class MainActivity : AppCompatActivity() {
             log("Model already cached.")
         }
 
+        // Fetch once per button press. The SDK returns the bundled count when offline.
+        val (settings, valid) = wildEdge.getConfigWithStatus().await()
+        val count = (settings["inference_count"] as? Number)?.toInt() ?: 10
+        val source = if (valid) "published" else "bundled"
+        log("Using $source settings for $count inferences.")
+
         log("Loading interpreter...")
         val (decorator, inputShape, outputShape) = withContext(Dispatchers.IO) {
             val interpreter = Interpreter(modelFile, Interpreter.Options().apply { numThreads = 2 })
@@ -114,7 +124,7 @@ class MainActivity : AppCompatActivity() {
             "pink" to Triple(230, 100, 160),
             "white" to Triple(240, 240, 240),
             "black" to Triple(15, 15, 15),
-        )
+        ).take(count)
 
         log("Running ${testImages.size} inferences...")
         val lines = withContext(Dispatchers.Default) {
@@ -155,6 +165,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        wildEdge.close()
+        // The shared client must remain available when Android recreates this activity.
+        wildEdge.flush()
     }
 }

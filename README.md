@@ -45,7 +45,7 @@ No DSN? The client runs in noop mode: all calls work, events are discarded. Safe
 
 ```kotlin
 dependencies {
-    implementation("dev.wildedge:wildedge-android:1.1.0")
+    implementation("dev.wildedge:wildedge-android:1.2.0")
 }
 ```
 
@@ -53,7 +53,7 @@ With a version catalog (`gradle/libs.versions.toml`):
 
 ```toml
 [versions]
-wildedge = "1.1.0"
+wildedge = "1.2.0"
 
 [libraries]
 wildedge = { group = "dev.wildedge", name = "wildedge-android", version.ref = "wildedge" }
@@ -99,6 +99,77 @@ val wildEdge: WildEdgeClient = WildEdge.init(applicationContext) {
 ```
 
 `init()` sets the shared instance, so `WildEdge.getInstance()` works after this call.
+
+## Remote configuration (SDK Configs)
+
+Bundle the JSON Schema from the dashboard with your app. Register it once per client
+to make defaults available immediately, even on the first offline launch.
+
+```kotlin
+val client = WildEdge.getInstance()
+val installed = client.setConfigSchema("""
+    {
+      "type": "object",
+      "properties": {
+        "inference_count": { "type": "integer", "minimum": 1, "maximum": 10, "default": 10 }
+      },
+      "required": ["inference_count"]
+    }
+""")
+if (!installed) Log.w("Demo", "Invalid bundled config schema")
+val initialCount = (client.currentConfig["inference_count"] as? Number)?.toInt()
+```
+
+Choose one method per refresh. Both return a `CompletableFuture` and fetch once on a
+background thread. Use `getConfig()` when you only need the values.
+
+```kotlin
+client.getConfig().thenAccept { values ->
+    val count = (values["inference_count"] as? Number)?.toInt()
+    Log.d("Demo", "Inference count = $count")
+}
+```
+
+Use `getConfigWithStatus()` when you also need to know whether **that request**
+returned valid remote settings. The boolean is true even if the remote values equal
+the defaults. A skipped or failed request returns the defaults and false.
+
+```kotlin
+client.getConfigWithStatus().thenAccept { (values, isRemoteConfigValid) ->
+    if (!isRemoteConfigValid) Log.d("Demo", "Using bundled defaults")
+    val count = (values["inference_count"] as? Number)?.toInt()
+    Log.d("Demo", "Inference count = $count")
+}
+```
+
+Dispatch UI changes to the main thread.
+The [image-classification sample](samples/image-classification) loads a
+[schema from res/raw](samples/image-classification/src/main/res/raw/wildedge_config.json)
+and uses `client.getConfigWithStatus().await()` before each batch.
+
+- Read `client.currentConfig` synchronously without a request. Pass `defaultsOnly = true`
+  to either method to read the bundled defaults without fetching or changing `currentConfig`.
+- Installing a valid schema resets the current settings to defaults. An invalid schema
+  or invalid defaults return `false` and leave previous settings intact. Without a valid schema the SDK
+  skips requests. An explicit `{}` accepts any config object.
+- Each refresh fills missing object keys recursively from defaults. Explicit values,
+  including nulls and empty arrays, take precedence. The SDK validates the whole result
+  against the bundled schema, even when the publication revision has changed.
+- A network failure, HTTP error, malformed response or incompatible field restores
+  **all bundled defaults**, including after a successful refresh. Settings stay in memory.
+  A newer refresh, schema change or client close prevents an older request from
+  overwriting the current settings.
+
+The SDK sends `GET /api/sdk-configs/<project-uuid>` to the HTTP(S) DSN host without
+the ingestion secret. **Published settings are public.** Keep secrets out of them.
+Clients without a project UUID use bundled defaults. Connect and read timeouts are
+five seconds. Responses are limited to 1 MiB and 64 levels of JSON nesting.
+
+The dashboard's JSON Schema subset supports an object root, a single type per field
+and up to 16 levels of rules. Place `default` on top-level properties, including the
+complete default object for a group. Supported constraints are `properties`, `required`,
+boolean `additionalProperties`, array `items`, string `enum`, `minLength`, `maxLength`,
+and numeric `minimum` and `maximum`. Unsupported rules fail registration.
 
 ## Integrations
 
@@ -421,7 +492,7 @@ Integrate the WildEdge Android SDK (dev.wildedge:wildedge-android) into this pro
 
 | Sample | What it shows |
 |---|---|
-| [image-classification](samples/image-classification) | TFLite image classifier with inference tracking and feedback |
+| [image-classification](samples/image-classification) | TFLite classifier with remote inference count, tracking and feedback |
 | [local-llm](samples/local-llm) | On-device LLM chat using LiteRT with token metrics |
 | [local-llm-agent](samples/local-llm-agent) | LLM agent with tool calling, session spans, and per-turn tracing |
 | [cloud-llm](samples/cloud-llm) | Streaming travel itinerary generator using Google AI (Gemini) with TTFT and token tracking |
@@ -477,7 +548,7 @@ Local Maven usage:
 
 ```kotlin
 repositories { mavenLocal() }
-dependencies { implementation("dev.wildedge:wildedge-android:0.2.0") }
+dependencies { implementation("dev.wildedge:wildedge-android:1.2.0") }
 ```
 
 **Runtime requirements:** minSdk 24 (Android 7.0), no required transitive dependencies. TFLite / ONNX Runtime are `compileOnly`; bring your own version.
